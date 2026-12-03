@@ -12,7 +12,6 @@ module sci_r_solver_field_vector_mod
   use constants_mod,                 only : i_def, r_def, r_solver
   use r_solver_field_mod,            only : r_solver_field_type
   use field_mod,                     only : field_type
-  use copy_field_alg_mod,            only : copy_field
   use function_space_mod,            only : function_space_type
   use function_space_collection_mod, only : function_space_collection
   use log_mod,                       only : log_event, LOG_LEVEL_ERROR, &
@@ -118,8 +117,6 @@ contains
   ! compute the norm of a field vector
   function norm_field_vector(self) result(normal)
 
-    use sci_psykal_light_mod, only: invoke_rdouble_X_innerproduct_X
-
     implicit none
     class(r_solver_field_vector_type), intent(in) :: self
     real(kind=r_def)    :: normal
@@ -129,7 +126,7 @@ contains
 
     nfctr = size(self%vector)
     do fctr = 1, nfctr
-       call invoke_rdouble_X_innerproduct_X(field_norm, self%vector(fctr))
+       call invoke(X_innerproduct_X(field_norm, self%vector(fctr)))
        normal=normal + field_norm
     end do
     normal = sqrt(normal)
@@ -138,21 +135,17 @@ contains
   ! compute the norm of a field in the vector
   function field_norm_field_vector(self, n) result(normal)
 
-    use sci_psykal_light_mod, only: invoke_rdouble_X_innerproduct_X
-
     implicit none
     class(r_solver_field_vector_type), intent(in) :: self
     integer(kind=i_def),      intent(in) :: n
     real(kind=r_def)    :: normal
 
-    call invoke_rdouble_X_innerproduct_X(normal, self%vector(n))
+    call invoke(X_innerproduct_X(normal, self%vector(n)))
     normal = sqrt(normal)
   end function field_norm_field_vector
 
   ! compute the dot of inner product of a field vector
   function dot_field_vector(self, x) result(dot_prod)
-
-    use sci_psykal_light_mod, only: invoke_rdouble_X_innerproduct_Y
 
     implicit none
     class(r_solver_field_vector_type),    intent(in) :: self
@@ -167,7 +160,7 @@ contains
        nfctr = size(self%vector)
        do fctr = 1, nfctr
           inner_prod_field = 0.0_r_def
-          call invoke_rdouble_X_innerproduct_Y( inner_prod_field, self%vector(fctr), x%vector(fctr) )
+          call invoke(X_innerproduct_Y( inner_prod_field, self%vector(fctr), x%vector(fctr)))
           dot_prod = dot_prod + inner_prod_field
        end do
     class default
@@ -317,8 +310,6 @@ contains
   ! Copy a r_def field into the field vector
   subroutine import_rdef_field(self, rdef_field, position)
 
-    use copy_field_alg_mod,            only : copy_field
-
     implicit none
     class(r_solver_field_vector_type ), intent(inout) :: self
     type(field_type),                   intent(in)    :: rdef_field
@@ -332,7 +323,7 @@ contains
     end if
     self%vector_set=.true.
 
-    call copy_field(rdef_field, self%vector(position))
+    call invoke( real_to_real_x(self%vector(position), rdef_field) )
   end subroutine import_rdef_field
 
    ! Copies a field from the nominated position. The procedure a field has been

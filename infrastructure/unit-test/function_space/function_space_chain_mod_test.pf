@@ -33,6 +33,9 @@ use local_mesh_collection_mod,     only: local_mesh_collection_type, &
                                          local_mesh_collection
 use ugrid_mesh_data_mod,           only: ugrid_mesh_data_type
 use panel_decomposition_mod,       only: custom_decomposition_type
+use ugrid_2d_mod,   only: ugrid_2d_type
+use ugrid_file_mod, only: ugrid_file_type
+use ncdf_quad_mod,  only: ncdf_quad_type
 
 implicit none
 
@@ -128,8 +131,17 @@ integer(i_def) :: mesh_id(4)
 integer(i_def) :: local_mesh_id
 integer(i_def) :: i, j, n, x, y
 
+logical(l_def), parameter :: enforce_constraints = .true.
+
 procedure (partitioner_interface), pointer :: partitioner_ptr => null()
 type(custom_decomposition_type) :: decomposition
+    type(ugrid_2d_type) :: ugrid_2d
+
+    class(ugrid_file_type), allocatable :: file_handler_
+
+    allocate( ncdf_quad_type :: file_handler_ )
+    call ugrid_2d%set_file_handler( file_handler_ )
+    call ugrid_2d%file_handler_open(trim(filename))
 
 call lfric_comm%set_comm_mpi_val(this%getMpiCommunicator())
 
@@ -148,15 +160,16 @@ function_space_collection = function_space_collection_type()
 
 ! Create all the meshes: global and local
 do i=1, size(mesh_names)
-  call ugrid_mesh_data%read_from_file(trim(filename), mesh_names(i))
+  call ugrid_mesh_data%read_from_file(trim(filename), mesh_names(i), ugrid_2d)
   global_mesh = global_mesh_type( ugrid_mesh_data )
   call ugrid_mesh_data%clear()
   call global_mesh_collection%add_new_global_mesh( global_mesh )
   global_mesh_ptr => global_mesh_collection % get_global_mesh( mesh_names(i) )
 
   partition =  partition_type( global_mesh_ptr, partitioner_ptr, &
-                               decomposition, max_stencil_depth,  &
-                               generate_inner_halos,            &
+                               decomposition, max_stencil_depth, &
+                               generate_inner_halos,             &
+                               enforce_constraints,              &
                                local_rank, total_ranks )
   call local_mesh%initialise( global_mesh_ptr, partition )
   call local_mesh%init_cell_owner()
@@ -164,6 +177,8 @@ do i=1, size(mesh_names)
   call global_mesh%clear()
   call local_mesh%clear()
 enddo
+call ugrid_2d%file_handler_close()
+if (allocated(file_handler_)) deallocate( file_handler_ )
 
 ! Now all the meshes exist, read in global mesh maps, convert them to local ids
 ! and associate them with the approprate source local mesh
@@ -212,8 +227,9 @@ do i=1, size(mesh_names)
   global_mesh_ptr => global_mesh_collection % get_global_mesh (mesh_names(i))
   source_local_mesh_ptr => local_mesh_collection % get_local_mesh (mesh_names(i))
   partition =  partition_type( global_mesh_ptr, partitioner_ptr, &
-                               decomposition, max_stencil_depth,  &
-                               generate_inner_halos,            &
+                               decomposition, max_stencil_depth, &
+                               generate_inner_halos,             &
+                               enforce_constraints,              &
                                local_rank, total_ranks )
   mesh = mesh_type( source_local_mesh_ptr, extrusion )
   mesh_id(i) =  mesh_collection % add_new_mesh( mesh )
@@ -229,21 +245,21 @@ do i=1, size(mesh_names)-1
 end do
 
 mesh_ptr => mesh_collection % get_mesh( mesh_id(1) )
-this%function_space1 => function_space_collection%get_fs( mesh_ptr, &
-                                                          element_order_h,      &
+this%function_space1 => function_space_collection%get_fs( mesh_ptr,        &
+                                                          element_order_h, &
                                                           element_order_v, W0 )
 
 mesh_ptr => mesh_collection % get_mesh( mesh_id(2) )
-this%function_space2 => function_space_collection%get_fs( mesh_ptr, &
-                                                          element_order_h,      &
+this%function_space2 => function_space_collection%get_fs( mesh_ptr,        &
+                                                          element_order_h, &
                                                           element_order_v, W0 )
 mesh_ptr => mesh_collection % get_mesh( mesh_id(3) )
-this%function_space3 => function_space_collection%get_fs( mesh_ptr, &
-                                                          element_order_h,      &
+this%function_space3 => function_space_collection%get_fs( mesh_ptr,        &
+                                                          element_order_h, &
                                                           element_order_v, W0 )
 mesh_ptr => mesh_collection % get_mesh( mesh_id(4) )
-this%function_space4 => function_space_collection%get_fs( mesh_ptr, &
-                                                          element_order_h,      &
+this%function_space4 => function_space_collection%get_fs( mesh_ptr,        &
+                                                          element_order_h, &
                                                           element_order_v, W0 )
 
 nullify(mesh_ptr)

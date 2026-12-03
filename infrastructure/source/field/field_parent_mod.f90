@@ -29,6 +29,7 @@ module field_parent_mod
   private
 
   character(10), parameter :: name_none = 'none'  ! reserved for undefined field names
+  integer(i_def), public, parameter :: all_halos_dirty = -99_i_def
 
   !> Abstract field type that is the parent of any field type in the field
   !> object hierarchy
@@ -129,6 +130,9 @@ module field_parent_mod
     !> Flags all the halos up the given depth as clean
     !! @param[in] depth The depth up to which to set the halo to clean
     procedure, public :: set_clean
+    !> Returns the depth of halos that are currently clean
+    !! @return depth The depth up to which the halos are currently clean
+    procedure, public :: get_clean_depth
     !> Perform a blocking halo exchange operation on the field
     procedure(halo_exchange_interface), deferred :: halo_exchange
     !> Returns the mpi object used for this field
@@ -489,6 +493,36 @@ contains
 
   end subroutine set_clean
 
+  ! Returns the depth of halos that are currently clean.
+  ! Halo depth counting starts from zero but the zeroth halo is currently
+  ! only used for optimisation so is not checked here
+  ! Returns the parameter "all_halos_dirty" if no halos are clean.
+  function get_clean_depth(self) result(depth)
+
+    implicit none
+
+    class(field_parent_proxy_type), intent(in) :: self
+
+    integer(i_def) :: depth
+
+    if (self%field_halo_depth > 0) then
+      ! If the first halo depth is dirty return the "all dirty" flag.
+      ! Otherwise, start at depth 2 looking for the first dirty halo depth
+      if (self%halo_dirty(1) == 1) then
+        depth = all_halos_dirty
+      else
+        do depth=1,self%field_halo_depth-1
+          if (self%halo_dirty(depth+1) == 1) exit
+        end do
+      end if
+    else
+      ! Halo depth is less than 1 - i.e. no halos - so return the
+      ! "can't find a clean halo" flag
+      depth = all_halos_dirty
+    end if
+
+  end function get_clean_depth
+
   !> Returns the mpi object this field is built on
   function get_mpi(self) result(mpi)
 
@@ -534,11 +568,11 @@ contains
        ') for', self%name
        call log_event( log_scratch_space, log_level_error )
        dcpl_id = imdi
-    elseif(allocated(self%cpl_id)) then
+    else if(allocated(self%cpl_id)) then
        dcpl_id = self%cpl_id(i_multidata_lev)
     else
        dcpl_id = imdi
-    endif
+    end if
 
     return
   end function get_cpl_id
@@ -565,7 +599,7 @@ contains
       function_space%get_ndata(), &
       ') for ', self%name
       call log_event( log_scratch_space, log_level_error )
-    endif
+    end if
 
     if(allocated(self%cpl_id)) then
        self%cpl_id(i_multidata_lev) = dcpl_id
@@ -573,7 +607,7 @@ contains
        allocate(self%cpl_id(function_space%get_ndata()))
        self%cpl_id(:) = imdi
        self%cpl_id(i_multidata_lev) = dcpl_id
-    endif
+    end if
 
   end subroutine set_cpl_id
 
