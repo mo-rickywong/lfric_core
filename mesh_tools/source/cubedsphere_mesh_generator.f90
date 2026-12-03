@@ -41,8 +41,6 @@ program cubedsphere_mesh_generator
                            log_scratch_space, log_level_info,    &
                            log_level_error, log_level_warning
 
-  use namelist_collection_mod, only: namelist_collection_type
-
   use ncdf_quad_mod, only: ncdf_quad_type
   use omp_lib,       only: omp_get_thread_num
   use partition_mod, only: partition_type, &
@@ -139,7 +137,6 @@ program cubedsphere_mesh_generator
   integer(i_def) :: i, j, k, l, n_voids
 
   type(config_type), save :: config
-  type(namelist_collection_type), save :: configuration
 
   ! Configuration variables to obtain from configuration.
   character(str_max_filename) :: mesh_file_prefix
@@ -153,9 +150,6 @@ program cubedsphere_mesh_generator
   integer(i_def) :: topology
   integer(i_def) :: geometry
 
-  logical(l_def) :: generate_inner_halos
-
-  integer(i_def) :: max_stencil_depth
   integer(i_def) :: n_partitions
   integer(i_def), allocatable :: partition_range(:)
 
@@ -206,12 +200,9 @@ program cubedsphere_mesh_generator
   local_rank  = global_mpi%get_comm_rank()
   call initialise_logging( communicator%get_comm_mpi_val(), 'CubeGen' )
 
-  call configuration%initialise( 'CubeGen', table_len=10 )
   call config%initialise( 'CubeGen' )
 
-  call read_configuration( filename,                    &
-                           configuration=configuration, &
-                           config=config )
+  call read_configuration( filename, config=config )
 
   deallocate( filename )
 
@@ -231,10 +222,8 @@ program cubedsphere_mesh_generator
   create_eave_mesh    = config%cubedsphere_mesh%create_eave_mesh()
 
   if (partition_mesh) then
-    max_stencil_depth    = config%partitions%max_stencil_depth()
-    n_partitions         = config%partitions%n_partitions()
-    partition_range      = config%partitions%partition_range()
-    generate_inner_halos = config%partitions%generate_inner_halos()
+    n_partitions    = config%partitions%n_partitions()
+    partition_range = config%partitions%partition_range()
   end if
 
   if (rotate_mesh) then
@@ -783,7 +772,7 @@ program cubedsphere_mesh_generator
     !---------------------------------------------------------------
     ! Get partitioning parameters.
     !---------------------------------------------------------------
-    call set_partition_parameters( decomposition, partitioner_ptr )
+    call set_partition_parameters( config, decomposition, partitioner_ptr )
 
     write( log_scratch_space,'(A)' )          &
         '=================================='//&
@@ -797,24 +786,22 @@ program cubedsphere_mesh_generator
 
     thread_id = 0
 
-!$omp parallel default(firstprivate) shared(global_mesh_collection)
+!$omp parallel default(firstprivate) shared(global_mesh_collection, config)
 !$omp do schedule(static)
 
     do partition_id=start_partition, end_partition
 
       thread_id = omp_get_thread_num()
 
-      call generate_local_objects( local_mesh_collection,           &
-                                   global_mesh_collection,          &
-                                   mesh_names, partition_id,        &
-                                   n_partitions, max_stencil_depth, &
-                                   generate_inner_halos,            &
+      call generate_local_objects( config, partition_id,        &
+                                   local_mesh_collection,       &
+                                   global_mesh_collection,      &
                                    decomposition, partitioner_ptr )
 
       !---------------------------------------------------------------
       ! Output local meshes to UGRID file.
       !---------------------------------------------------------------
-      call write_local_meshes( partition_id,           &
+      call write_local_meshes( config, partition_id,   &
                                global_mesh_collection, &
                                local_mesh_collection,  &
                                output_basename )
