@@ -188,6 +188,7 @@ SCALAR_BAR_TITLE_GAP = 3  # pixels between the bar labels and its title
 LABEL_HEIGHT_FACTOR = 1.4  # label height in pixels per font point
 # Translucent rounded boxes behind the plot annotations
 PANEL_NAMES = ('title', 'colour_bar', 'axes')
+TIME_PLAY_INTERVAL_MS = 500  # pause between frames when playing
 LABEL_OVERHANG_FACTOR = 2.0
 BAR_BOX_LEFT = 0.3  # colour bar box start, as a fraction of the width
 PANEL_OPACITY = 0.55
@@ -659,6 +660,9 @@ class ControlPanel:
         self.plot_view = None
         self.on_close = None
         self.collapsed = False
+        self.play_job = None
+        self.range_key = None
+        self.time_range = None
 
         # Build the control widgets
         self._build_widgets()
@@ -762,11 +766,87 @@ class ControlPanel:
         settings_button.place(x=dims.x_caption + 120,
                               y=dims.y_extract_field_button + y_offset)
 
+        # Time stepping, in the row of the buttons above
+        self.time_buttons = []
+        for text, x, width, command in (
+                ('<', 205, 30, lambda: self.step_time(-1)),
+                ('Play', 237, 46, self.toggle_play),
+                ('>', 285, 30, lambda: self.step_time(1))):
+            button = tk.Button(self.frame, text=text, command=command)
+            button.place(x=x, y=dims.y_extract_field_button + y_offset,
+                         width=width)
+            self.time_buttons.append(button)
+        self.play_button = self.time_buttons[1]
+        self._update_time_buttons()
+
         # Bind events
         self.var_list_box.bind("<<ComboboxSelected>>",
                                self._on_field_selected)
         self.z_list_box.bind("<<ComboboxSelected>>", self._on_refresh)
-        self.time_list_box.bind("<<ComboboxSelected>>", self._on_refresh)
+        self.time_list_box.bind("<<ComboboxSelected>>", self._on_time_selected)
+
+    def _update_time_buttons(self):
+        """Enable the time controls only when there are several times."""
+        state = tk.NORMAL if self.time_list_box.size() > 1 else tk.DISABLED
+        for button in self.time_buttons:
+            button.configure(state=state)
+        if state == tk.DISABLED:
+            self.stop_play()
+
+    def step_time(self, step):
+        """Show the next (or previous) time, wrapping round at the ends."""
+        count = self.time_list_box.size()
+        if count < 2:
+            return
+        index = self.time_list_box.current()
+        self.time_list_box.current((index + step) % count)
+        self._refresh_plot(time_only=True)
+
+    def toggle_play(self):
+        """Start or stop stepping forward through the times."""
+        if self.play_job is None:
+            self.play_button.configure(text='Pause')
+            self.play_job = self.frame.after(0, self._play_step)
+        else:
+            self.stop_play()
+
+    def stop_play(self):
+        if self.play_job is not None:
+            self.frame.after_cancel(self.play_job)
+            self.play_job = None
+        self.play_button.configure(text='Play')
+
+    def _play_step(self):
+        if self.plot_view is None or not self.plot_view.is_open:
+            self.stop_play()
+            return
+        self.step_time(1)
+        # Wait after drawing so a slow plot is not queued behind itself
+        self.play_job = self.frame.after(TIME_PLAY_INTERVAL_MS,
+                                         self._play_step)
+
+    def _time_clim(self):
+        """
+        Return the colour limits shared by every time of the selected level,
+        so that the colours are comparable as the time changes. None when
+        there is only one time or the limits were set in the settings.
+        """
+        cube = self.cubeinfo.cube
+        if (cube is None or settings.vmax is not None
+                or self.time_list_box.size() < 2):
+            return None
+        z_index = self.z_list_box.current()
+        key = (id(cube), z_index)
+        if key != self.range_key:
+            self.range_key, self.time_range = key, None
+            if self.cubeinfo.z_name != " " and z_index >= 0:
+                cube = cube.extract(iris.Constraint(coord_values={
+                    self.cubeinfo.z_name: self.cubeinfo.z_list[z_index]}))
+            if cube is not None:
+                data = np.ma.masked_invalid(cube.data)
+                if data.count() > 0 and data.max() > data.min():
+                    self.time_range = [float(data.min()), float(data.max())]
+        return self.time_range
 
     def _set_layer(self, key, flag):
         """Show or hide a layer in this panel's plot."""
@@ -923,6 +1003,7 @@ class ControlPanel:
             # Store cube info for later use
             self.cubeinfo.name = cube.name()
             self.cubeinfo.var_name = cube.var_name
+            self._update_time_buttons()
         except Exception as e:
             print(f"Error populating z and time: {e}")
             import traceback
@@ -932,18 +1013,29 @@ class ControlPanel:
         """Refresh plot when time/level changes."""
         self._refresh_plot()
 
-    def _refresh_plot(self):
-        """Update the plot based on current selections."""
+    def _on_time_selected(self, event):
+        self._refresh_plot(time_only=True)
+
+    def _refresh_plot(self, time_only=False):
+        """
+        Update the plot based on current selections. With time_only the
+        values are swapped into the existing plot where possible.
+        """
         if self.plot_view is None or not self.plot_view.is_open:
             return
 
         try:
             reduced = self._reduce_cube()
             if reduced is not None:
+                time_clim = self._time_clim()
+                if time_only and self.plot_view.update_values(
+                        *reduced, time_clim):
+                    return
                 self.plot_view.update(
                     *reduced,
                     lat_name=self.cubeinfo.lat_name,
                     lon_name=self.cubeinfo.lon_name,
+                    time_clim=time_clim,
                 )
             else:
                 print("WARNING: _reduce_cube returned None")
@@ -1041,6 +1133,7 @@ class ControlPanel:
 
     def _close(self):
         """Close this plot and remove its control panel."""
+        self.stop_play()
         if self.on_close is not None:
             self.on_close(self.plot_id)
 
@@ -1283,6 +1376,8 @@ class PlotView:
         self.settle_at = None
         self.full_datasets = {}
         self.thin_datasets = {}
+        self.thin_stale = False
+        self.field_key = None
         self.drag_callback = None
 
     @property
@@ -1368,6 +1463,8 @@ class PlotView:
             render_window.SetMultiSamples(0)
         else:
             render_window.SetMultiSamples(self.multisamples)
+        if low_detail and self.thin_stale:
+            self.refresh_thin_field()
         datasets = self.thin_datasets if low_detail else self.full_datasets
         for actor, dataset in datasets.items():
             actor.mapper.dataset = dataset
@@ -1505,7 +1602,7 @@ class PlotView:
         # surface normal; this needs no depth buffer, so it cannot flicker.
         self.graticule_labels.GetMapper().SetPositionsAsNormals(True)
 
-    def update(self, cube, title, lat_name, lon_name):
+    def update(self, cube, title, lat_name, lon_name, time_clim=None):
         """Show the cube in the existing plot, opening it if necessary."""
         if not self.is_open:
             self.open(cube.name())
@@ -1531,6 +1628,8 @@ class PlotView:
         clim = None
         if settings.vmax is not None:
             clim = [settings.vmin, settings.vmax]
+        elif time_clim is not None:
+            clim = list(time_clim)
         colormap = settings.cmap_list[settings.cmap_index]
         # The bar title is drawn separately so it can clear the bar labels
         scalar_bar_args = {'color': 'black', 'title': ' ', 'render': False}
@@ -1551,6 +1650,8 @@ class PlotView:
 
         # Size the new labels before anything can draw them at the default
         self.field_title = title
+        self.field_key = self.make_field_key(cube, clim)
+        self.thin_stale = False
         self.scale_fonts()
 
         self.full_datasets = {self.mesh_actor: mesh_to_plot,
@@ -1568,6 +1669,49 @@ class PlotView:
         self.apply_flags()
 
         plotter.render()
+
+    def make_field_key(self, cube, clim):
+        """Identify what a plot was built from, so new values can reuse it."""
+        if cube.mesh is None:
+            return None
+        return (id(cube.mesh), cube.location, cube.name(),
+                settings.cmap_index, settings.lighting,
+                tuple(clim) if clim else None)
+
+    def refresh_thin_field(self):
+        thinned = self.thin(self.full_datasets[self.field_actor])
+        if thinned is not None:
+            self.thin_datasets[self.field_actor] = thinned
+        self.thin_stale = False
+
+    def update_values(self, cube, title, clim):
+        """
+        Replace the values of the plotted field in place, which avoids
+        rebuilding the geometry. Returns False if the plot has to be rebuilt.
+        """
+        if (not self.is_open or self.field_key is None
+                or self.field_key != self.make_field_key(cube, clim)):
+            return False
+        name = cube.name()
+        mesh = self.full_datasets[self.field_actor]
+        data = np.ma.filled(np.ma.asarray(cube.data).astype(float), np.nan)
+        for arrays in (mesh.cell_data, mesh.point_data):
+            if name in arrays and len(arrays[name]) == data.size:
+                arrays[name] = data.ravel()
+                break
+        else:
+            return False
+        mesh.Modified()
+        self.field_title = title
+        if self.field_actor in self.thin_datasets:
+            self.thin_stale = True
+            if self.low_detail:
+                self.refresh_thin_field()
+                self.field_actor.mapper.dataset = self.thin_datasets[
+                    self.field_actor]
+        self.scale_fonts()
+        self.plotter.render()
+        return True
 
     def scale_fonts(self):
         """Scale the labels with the plot window so they stay in proportion."""
