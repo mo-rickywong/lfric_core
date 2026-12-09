@@ -52,6 +52,11 @@ module lbc_demo_driver_mod
   character(*), parameter :: diag_context_suffix = ':diags'
   character(*), parameter :: lbc_context_suffix  = ':lbcs'
 
+  ! UGRID mesh name for LBC output, distinct from the default "Mesh2d"
+  ! used for the LAM mesh, as XIOS holds UGRID meshes by name for the
+  ! duration of a run
+  character(*), parameter :: lbc_ugrid_mesh_name = 'Mesh2d_lbc'
+
   public initialise, step, finalise
 
 contains
@@ -245,7 +250,8 @@ subroutine initialise( program_name, modeldb)
   if (enable_lbc .and. write_lbc) then
     call init_output_context( trim(program_name)//lbc_context_suffix, &
                               lbc_mesh_name, modeldb,                 &
-                              geometry, topology )
+                              geometry, topology,                     &
+                              lbc_output=.true. )
   end if
 
   !=======================================================================
@@ -351,32 +357,79 @@ end subroutine finalise
 !!       REMOVE THIS COMMENT AFTER DEVELOPER REVIEW.
 !>
 !> @brief Initialises an output I/O context on the given mesh.
-!> @param[in]     context_name  Unique I/O context identifier
-!> @param[in]     mesh_name     Name of mesh used by the I/O context
-!> @param[in,out] modeldb       Model state holding the I/O contexts
-!> @param[in]     geometry      Mesh geometry configuration enumeration
-!> @param[in]     topology      Mesh topology configuration enumeration
+!> @param[in]     context_name     Unique I/O context identifier
+!> @param[in]     mesh_name        Name of mesh used by the I/O context
+!> @param[in,out] modeldb          Model state holding the I/O contexts
+!> @param[in]     geometry         Mesh geometry configuration enumeration
+!> @param[in]     topology         Mesh topology configuration enumeration
+!> @param[in]     lbc_output       Optional: if true, the output mesh is
+!!                                 written with the LBC UGRID mesh name,
+!!                                 default is false
 subroutine init_output_context( context_name, mesh_name, modeldb, &
-                                geometry, topology )
+                                geometry, topology, lbc_output )
 
   implicit none
 
-  character(*),       intent(in)    :: context_name
-  character(*),       intent(in)    :: mesh_name
-  type(modeldb_type), intent(inout) :: modeldb
-  integer(i_def),     intent(in)    :: geometry
-  integer(i_def),     intent(in)    :: topology
+  character(*),                 intent(in)    :: context_name
+  character(*),                 intent(in)    :: mesh_name
+  type(modeldb_type),           intent(inout) :: modeldb
+  integer(i_def),               intent(in)    :: geometry
+  integer(i_def),               intent(in)    :: topology
+  logical,            optional, intent(in)    :: lbc_output
+
+  logical :: rename_ugrid_mesh
+
+  rename_ugrid_mesh = .false.
+  if (present(lbc_output)) rename_ugrid_mesh = lbc_output
 
   write(log_scratch_space,'(A)')                     &
       'Setting up context ' // trim(context_name) // &
       ' for ' // trim(mesh_name)
   call log_event(log_scratch_space, log_level_info)
 
-  call init_io( context_name, mesh_name, modeldb,  &
-                chi_inventory, panel_id_inventory, &
-                geometry, topology )
+  if (rename_ugrid_mesh) then
+    call init_io( context_name, mesh_name, modeldb,  &
+                  chi_inventory, panel_id_inventory, &
+                  geometry, topology,                &
+                  before_close=set_lbc_ugrid_mesh_name )
+  else
+    call init_io( context_name, mesh_name, modeldb,  &
+                  chi_inventory, panel_id_inventory, &
+                  geometry, topology )
+  end if
 
 end subroutine init_output_context
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!> @note THESE COMMENTS WERE ADDED BY AI AND MUST BE REVIEWED FOR CORRECTNESS.
+!!       REMOVE THIS COMMENT AFTER DEVELOPER REVIEW.
+!>
+!> @brief Renames the UGRID mesh of the current XIOS context's prime mesh.
+!> @details Called before the XIOS context definition is closed. The node,
+!!          edge and face domains of the prime mesh share the UGRID mesh
+!!          name "Mesh2d" by default; this gives the LBC mesh a distinct
+!!          name so it does not clash with the LAM mesh in the same run.
+!> @param[in] config  Application configuration object
+!> @param[in] clock   Model clock
+subroutine set_lbc_ugrid_mesh_name( config, clock )
+
+  use clock_mod,  only: clock_type
+  use config_mod, only: config_type
+  use xios,       only: xios_set_domain_attr
+
+  implicit none
+
+  type(config_type), intent(in) :: config
+  class(clock_type), intent(in) :: clock
+
+  call xios_set_domain_attr( 'node', name=lbc_ugrid_mesh_name, &
+                             dim_i_name=lbc_ugrid_mesh_name )
+  call xios_set_domain_attr( 'edge', name=lbc_ugrid_mesh_name, &
+                             dim_i_name=lbc_ugrid_mesh_name )
+  call xios_set_domain_attr( 'face', name=lbc_ugrid_mesh_name, &
+                             dim_i_name=lbc_ugrid_mesh_name )
+
+end subroutine set_lbc_ugrid_mesh_name
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !> @note THESE COMMENTS WERE ADDED BY AI AND MUST BE REVIEWED FOR CORRECTNESS.
