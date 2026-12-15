@@ -50,13 +50,20 @@ module driver_io_mod
   abstract interface
     !> @brief Callback interface for bespoke IO configuration
     !> @param[in] config    configuration to be passed in at call site
+    !> @param[in] mesh      Mesh object for field io
     !> @param[in] clock     Clock to be passed in at call site
-    subroutine io_configuration_callback(config,clock)
+    subroutine io_configuration_callback(config, mesh, clock)
+
       use config_mod, only: config_type
-      use clock_mod, only : clock_type
+      use clock_mod,  only: clock_type
+      use mesh_mod,   only: mesh_type
+
       implicit none
+
       type(config_type), intent(in) :: config
+      type(mesh_type),   intent(in) :: mesh
       class(clock_type), intent(in) :: clock
+
     end subroutine io_configuration_callback
   end interface
 
@@ -96,8 +103,8 @@ contains
     class(modeldb_type),          intent(inout) :: modeldb
     type(inventory_by_mesh_type), intent(in)    :: chi_inventory
     type(inventory_by_mesh_type), intent(in)    :: panel_id_inventory
-    integer(i_def),               intent(in)    :: geometry
-    integer(i_def),               intent(in)    :: topology
+    integer(i_def),               intent(in)    :: geometry ! not used, remove on separate PR
+    integer(i_def),               intent(in)    :: topology ! not used, remove on separate PR
 
     procedure(filelist_populator), &
                    pointer, optional, intent(in)    :: populate_filelist
@@ -106,6 +113,7 @@ contains
                             optional                :: before_close
 
     type(lfric_xios_context_type), pointer :: context
+    type(mesh_type),               pointer :: mesh
 
     logical(l_def) :: use_xios_io
 
@@ -119,14 +127,15 @@ contains
                                  modeldb,            &
                                  chi_inventory,      &
                                  panel_id_inventory, &
-                                 geometry, topology, &
+!                                 geometry, topology, &
                                  populate_filelist,  &
                                  alt_mesh_names )
 
       call modeldb%io_contexts%get_io_context(context_name, context)
       call context%set_current()
       if (present(before_close)) then
-        call before_close(modeldb%config, modeldb%clock)
+        mesh => mesh_collection%get_mesh(mesh_name)
+        call before_close(modeldb%config, mesh, modeldb%clock)
       end if
 
       call log_event('XIOS context setup complete', log_level_debug)
@@ -183,8 +192,8 @@ contains
   !> @param[in] modeldb             Model state
   !> @param[in] chi_inventory       Contains the model's coordinate fields
   !> @param[in] panel_id_inventory  Contains the model's panel ID fields
-  !> @param[in] geometry            Mesh geometry enumeration value
-  !> @param[in] topology            Mesh topology enumeration value
+!  !> @param[in] geometry            Mesh geometry enumeration value
+!  !> @param[in] topology            Mesh topology enumeration value
   !> @param[in] populate_filelist   Optional procedure for creating a list of
   !!                                file descriptions used by the model I/O
   !> @param[in] alt_mesh_names      Optional array of names for other meshes
@@ -194,7 +203,7 @@ contains
                                    modeldb,            &
                                    chi_inventory,      &
                                    panel_id_inventory, &
-                                   geometry, topology, &
+!                                   geometry, topology, &
                                    populate_filelist,  &
                                    alt_mesh_names )
 
@@ -205,8 +214,8 @@ contains
     class(modeldb_type),          intent(inout) :: modeldb
     type(inventory_by_mesh_type), intent(in)    :: chi_inventory
     type(inventory_by_mesh_type), intent(in)    :: panel_id_inventory
-    integer(i_def),               intent(in)    :: geometry
-    integer(i_def),               intent(in)    :: topology
+!    integer(i_def),               intent(in)    :: geometry
+!    integer(i_def),               intent(in)    :: topology
 
     procedure(filelist_populator), &
                    pointer, optional,    intent(in)    :: populate_filelist
@@ -232,7 +241,6 @@ contains
     integer(i_def) :: coord_system
     real(r_def)    :: scaled_radius
 
-    mesh             => null()
     chi              => null()
     panel_id         => null()
     alt_chi_ptr      => null()

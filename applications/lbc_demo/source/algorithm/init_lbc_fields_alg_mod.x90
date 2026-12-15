@@ -73,7 +73,6 @@ module init_lbc_fields_alg_mod
     integer(i_def) :: set_lbc
 
     logical :: use_xios_io
-
     logical :: enable_lbc
     logical :: write_lbc
     logical :: read_lbc
